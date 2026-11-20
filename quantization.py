@@ -182,8 +182,9 @@ def quantize_algorithms(
     if failures == len(sources):
         return failures
 
+    algorithm_width = max(12, max(map(len, quantizers)))
     print(
-        f"{'Algoritmo':<12} {'K':>5} {'Imagens':>8} {'MSE médio':>12} {'SSIM médio':>12} "
+        f"{'Algoritmo':<{algorithm_width}} {'K':>5} {'Imagens':>8} {'MSE médio':>12} {'SSIM médio':>12} "
         f"{'CIEDE2000 médio':>16} {'Tempo médio (s)':>16}"
     )
     statistics = {}
@@ -195,7 +196,7 @@ def quantize_algorithms(
             statistics[algorithm][k] = (means, deviations)
             mse, ssim, delta_e, elapsed = means
             print(
-                f"{algorithm:<12} {k:5d} {len(rows):8d} {mse:12.4f} {ssim:12.4f} "
+                f"{algorithm:<{algorithm_width}} {k:5d} {len(rows):8d} {mse:12.4f} {ssim:12.4f} "
                 f"{delta_e:16.4f} {elapsed:16.6f}"
             )
     write_metric_plots(plot_dir, statistics)
@@ -205,13 +206,15 @@ def quantize_algorithms(
 
 def main():
     from algorithms._common import DEFAULT_SEED
+    from algorithms.hybrid import quantize_pso_gbest_kmeans
     from algorithms.kmeans import quantize_kmeans
     from algorithms.pso import quantize_pso_gbest, quantize_pso_lbest
 
     algorithms = {
         "kmeans": quantize_kmeans,
         "pso-gbest": quantize_pso_gbest,
-        "pso-lbest": quantize_pso_lbest,
+        # "pso-lbest": quantize_pso_lbest,
+        "pso-gbest-kmeans": quantize_pso_gbest_kmeans,
     }
     parser = argparse.ArgumentParser(
         description=__doc__,

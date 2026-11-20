@@ -10,7 +10,7 @@ from ._common import DEFAULT_SEED, prepare_quantization
 PARTICLES = 8
 ITERATIONS = 100
 CONSTRICTION = 0.72984
-ACCELERATION = 2.05
+ACCELERATION = 0.95
 
 
 class _PaletteProblem:
@@ -28,7 +28,14 @@ class _PaletteProblem:
         return np.zeros(3 * self.k), np.full(3 * self.k, 255.0)
 
 
-def _optimize_palette(colors, counts, k, seed, *, local):
+def optimize_palette(colors, counts, k, seed, *, local, on_iteration=None):
+    """Retorna os centros do PSO; on_iteration recebe a geração e a melhor paleta."""
+    if len(colors) <= k:
+        palette = colors.astype(np.float64)
+        if on_iteration is not None:
+            on_iteration(0, palette)
+        return palette
+
     rng = np.random.default_rng(seed)
     weights = counts / counts.sum()
     problem = _PaletteProblem(colors, weights, k)
@@ -38,28 +45,48 @@ def _optimize_palette(colors, counts, k, seed, *, local):
         indices = np.sort(rng.choice(len(colors), size=k, replace=False, p=weights))
         population.push_back(colors[indices].ravel())
 
-    optimizer = pg.pso_gen(
-        gen=ITERATIONS,
+    trace = on_iteration is not None
+    optimizer = pg.algorithm(pg.pso_gen(
+        gen=1 if trace else ITERATIONS,
+        memory=trace,
         omega=CONSTRICTION,
         eta1=ACCELERATION,
         eta2=ACCELERATION,
-        max_vel=16 / 255,  # O PyGMO expressa o limite como fração do intervalo RGB.
+        max_vel=32 / 255,  # O PyGMO expressa o limite como fração do intervalo RGB.
         variant=5,  # PSO canônico com fator de constrição.
         neighb_type=2 if local else 1,
         neighb_param=2,  # No lbest, um vizinho de cada lado no anel.
         seed=seed,
-    )
-    best_palette = pg.algorithm(optimizer).evolve(population).champion_x.reshape(k, 3)
-    return np.rint(best_palette).astype(np.uint8)
+    ))
+    if on_iteration is None:
+        return optimizer.evolve(population).champion_x.reshape(k, 3)
+
+    # A memória mantém o enxame. Em caso de empate, escolhemos a paleta
+    # com a mesma regra de uma chamada única a evolve (posição inicial ou ordem do enxame).
+    initial_palette = population.champion_x.reshape(k, 3)
+    initial_cost = population.champion_f[0]
+    best_palette = initial_palette
+    on_iteration(0, initial_palette)
+    for iteration in range(1, ITERATIONS + 1):
+        population = optimizer.evolve(population)
+        costs = population.get_f()[:, 0]
+        best_index = costs.argmin()
+        if costs[best_index] < initial_cost:
+            best_palette = population.get_x()[best_index].reshape(k, 3)
+        on_iteration(iteration, best_palette)
+    return best_palette
+
+
+def quantize_rgb_with_palette(rgb, centers):
+    palette = np.rint(centers).astype(np.uint8)
+    _, labels = cKDTree(palette).query(rgb.reshape(-1, 3))
+    return palette[labels].reshape(rgb.shape)
 
 
 def _quantize_pso(image, sample_size, k, seed, *, local):
     rgb, alpha, colors, counts = prepare_quantization(image, sample_size, k, seed)
-    palette = colors
-    if len(colors) > k:
-        palette = _optimize_palette(colors, counts, k, seed, local=local)
-    _, labels = cKDTree(palette).query(rgb.reshape(-1, 3))
-    quantized = palette[labels].reshape(rgb.shape)
+    palette = optimize_palette(colors, counts, k, seed, local=local)
+    quantized = quantize_rgb_with_palette(rgb, palette)
     if alpha is not None:
         quantized = np.dstack((quantized, alpha))
     return quantized
