@@ -3,7 +3,7 @@
 import argparse
 import csv
 import sys
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from functools import partial
 from pathlib import Path
 from time import perf_counter
@@ -62,14 +62,28 @@ def quantize_directory(
     k_values: Iterable[int],
     sample_size: int,
 ) -> int:
-    """Chama quantizer(image, sample_size, k) para cada imagem e cada K.
+    """Quantiza um diretório com um único algoritmo."""
+    return quantize_algorithms(
+        {algorithm: quantizer}, input_dir, output_dir, k_values=k_values, sample_size=sample_size
+    )
 
-    A função recebe um array NumPy uint8 (altura, largura, 3 ou 4), na ordem
+
+def quantize_algorithms(
+    quantizers: Mapping[str, Quantizer],
+    input_dir,
+    output_dir,
+    *,
+    k_values: Iterable[int],
+    sample_size: int,
+) -> int:
+    """Aplica os quantizadores às mesmas imagens e valores de K.
+
+    Cada quantizador recebe um array NumPy uint8 (altura, largura, 3 ou 4), na ordem
     RGB ou RGBA, e devolve um array com o mesmo tipo e dimensões espaciais,
     com até K cores RGB. O lote preserva o alfa original.
     O nome do algoritmo identifica as linhas no CSV e as pastas dos PNGs.
     A medição em segundos cobre apenas a chamada da função de quantização.
-    Salva gráficos das médias e desvios padrão por K em plots/<algorithm>/.
+    Salva gráficos das médias e desvios padrão por K em plots/.
     Retorna o número de arquivos de entrada que não puderam ser lidos.
     """
     k_values = sorted(set(k_values))
@@ -77,8 +91,11 @@ def quantize_directory(
         raise ValueError("Informe pelo menos um K maior ou igual a 1.")
     if sample_size < 0:
         raise ValueError("sample_size deve ser maior ou igual a 0.")
-    if not algorithm or algorithm in {".", ".."} or "/" in algorithm or "\\" in algorithm:
-        raise ValueError("O algoritmo deve ter um nome válido para uma única pasta.")
+    if not quantizers:
+        raise ValueError("Informe pelo menos um algoritmo de quantização.")
+    for algorithm in quantizers:
+        if not algorithm or algorithm in {".", ".."} or "/" in algorithm or "\\" in algorithm:
+            raise ValueError("O algoritmo deve ter um nome válido para uma única pasta.")
 
     input_dir = Path(input_dir).resolve()
     output_dir = Path(output_dir).resolve()
@@ -93,9 +110,14 @@ def quantize_directory(
     if not sources:
         raise ValueError(f"Nenhuma imagem encontrada em {input_dir}.")
 
-    (output_dir / "plots").mkdir(parents=True, exist_ok=True)
+    plot_dir = output_dir / "plots"
+    plot_dir.mkdir(parents=True, exist_ok=True)
     report = output_dir / "metrics.csv"
-    metrics_by_k = {k: [] for k in k_values}
+    runs = [
+        (algorithm, k, quantizer)
+        for algorithm, quantizer in quantizers.items() for k in k_values
+    ]
+    metrics_by_algorithm = {algorithm: {k: [] for k in k_values} for algorithm in quantizers}
     failures = 0
 
     with report.open("w", newline="", encoding="utf-8") as csv_file:
@@ -118,8 +140,9 @@ def quantize_directory(
             transparency = alpha if alpha is not None and alpha.min() < 255 else None
             original = composite_on_white(image[..., :3], transparency)
             original_lab = rgb2lab(original.astype(np.float32) / 255)
+            filename = relative.with_name(f"{path.stem}_{path.suffix[1:]}.png")
 
-            for k in k_values:
+            for algorithm, k, quantizer in runs:
                 algorithm_input = image.copy()
                 start = perf_counter()
                 result = quantizer(algorithm_input, sample_size, k)
@@ -133,16 +156,17 @@ def quantize_directory(
                     or result.shape[2] not in (3, 4)
                 ):
                     raise ValueError(
-                        f"{relative} (K={k}): a quantização deve retornar um array RGB ou RGBA "
+                        f"{relative} ({algorithm}, K={k}): a quantização deve retornar um array RGB ou RGBA "
                         "uint8 com a mesma altura e largura da entrada."
                     )
                 rgb = result[..., :3]
                 colors = count_colors(rgb)
                 if colors > k:
-                    raise ValueError(f"{relative} (K={k}): a imagem quantizada tem mais de {k} cores RGB.")
+                    raise ValueError(
+                        f"{relative} ({algorithm}, K={k}): a imagem quantizada tem mais de {k} cores RGB."
+                    )
 
                 metrics = evaluate(original, original_lab, composite_on_white(rgb, transparency))
-                filename = relative.with_name(f"{path.stem}_{path.suffix[1:]}.png")
                 destination = Path(f"k{k}") / algorithm / filename
                 output = output_dir / destination
                 output.parent.mkdir(parents=True, exist_ok=True)
@@ -151,35 +175,51 @@ def quantize_directory(
                     (relative.as_posix(), k, algorithm, colors, *metrics, destination.as_posix(),
                      elapsed)
                 )
-                metrics_by_k[k].append((*metrics, elapsed))
+                metrics_by_algorithm[algorithm][k].append((*metrics, elapsed))
             csv_file.flush()
 
-    mean_metrics = {k: np.mean(rows, axis=0) for k, rows in metrics_by_k.items() if rows}
     print(f"\nMétricas por imagem em {report}")
+    if failures == len(sources):
+        return failures
+
     print(
-        f"{'K':>5} {'Imagens':>8} {'MSE médio':>12} {'SSIM médio':>12} "
+        f"{'Algoritmo':<12} {'K':>5} {'Imagens':>8} {'MSE médio':>12} {'SSIM médio':>12} "
         f"{'CIEDE2000 médio':>16} {'Tempo médio (s)':>16}"
     )
-    for k, (mse, ssim, delta_e, elapsed) in mean_metrics.items():
-        print(f"{k:5d} {len(metrics_by_k[k]):8d} {mse:12.4f} {ssim:12.4f} {delta_e:16.4f} {elapsed:16.6f}")
-    if mean_metrics:
-        plot_dir = output_dir / "plots" / algorithm
-        standard_deviations = {k: np.std(metrics_by_k[k], axis=0, ddof=0) for k in mean_metrics}
-        write_metric_plots(plot_dir, algorithm, mean_metrics, standard_deviations)
-        print(f"Gráficos em {plot_dir}")
+    statistics = {}
+    for algorithm, metrics_by_k in metrics_by_algorithm.items():
+        statistics[algorithm] = {}
+        for k, rows in metrics_by_k.items():
+            means = np.mean(rows, axis=0)
+            deviations = np.std(rows, axis=0, ddof=0)
+            statistics[algorithm][k] = (means, deviations)
+            mse, ssim, delta_e, elapsed = means
+            print(
+                f"{algorithm:<12} {k:5d} {len(rows):8d} {mse:12.4f} {ssim:12.4f} "
+                f"{delta_e:16.4f} {elapsed:16.6f}"
+            )
+    write_metric_plots(plot_dir, statistics)
+    print(f"Gráficos em {plot_dir}")
     return failures
 
 
 def main():
-    from algorithms.kmeans import DEFAULT_SEED, quantize_kmeans
+    from algorithms._common import DEFAULT_SEED
+    from algorithms.kmeans import quantize_kmeans
+    from algorithms.pso import quantize_pso_gbest, quantize_pso_lbest
 
-    algorithms = {"kmeans": quantize_kmeans}
+    algorithms = {
+        "kmeans": quantize_kmeans,
+        "pso-gbest": quantize_pso_gbest,
+        "pso-lbest": quantize_pso_lbest,
+    }
     parser = argparse.ArgumentParser(
         description=__doc__,
         epilog="As métricas de imagens transparentes usam composição sobre branco.",
     )
     parser.add_argument(
-        "--algo", choices=algorithms, default="kmeans", help="Algoritmo de quantização (kmeans)"
+        "--algo", choices=(*algorithms, "all"), default="kmeans",
+        help="Algoritmo de quantização ou 'all' para comparar todos (padrão: %(default)s)",
     )
     parser.add_argument(
         "--input-dir", type=Path, default=ROOT / "images", help="Pasta de entrada (images/)"
@@ -200,13 +240,13 @@ def main():
     if not 0 <= args.seed < 2**32:
         parser.error("--seed deve estar no intervalo de 0 a 2³² − 1.")
 
-    quantizer = partial(algorithms[args.algo], seed=args.seed)
+    selected = algorithms if args.algo == "all" else {args.algo: algorithms[args.algo]}
+    quantizers = {name: partial(quantizer, seed=args.seed) for name, quantizer in selected.items()}
     try:
-        failures = quantize_directory(
-            quantizer,
+        failures = quantize_algorithms(
+            quantizers,
             args.input_dir,
             args.output_dir,
-            algorithm=args.algo,
             k_values=args.k,
             sample_size=args.sample_size,
         )
