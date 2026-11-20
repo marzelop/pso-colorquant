@@ -13,6 +13,7 @@ from skimage.color import deltaE_ciede2000, rgb2lab
 from skimage.metrics import mean_squared_error, structural_similarity
 
 from image_io import read_image, write_png
+from plots import write_metric_plots
 
 
 ROOT = Path(__file__).resolve().parent
@@ -68,6 +69,7 @@ def quantize_directory(
     com até K cores RGB. O lote preserva o alfa original.
     O nome do algoritmo identifica as linhas no CSV e as pastas dos PNGs.
     A medição em segundos cobre apenas a chamada da função de quantização.
+    Salva gráficos das médias e desvios padrão por K em plots/<algorithm>/.
     Retorna o número de arquivos de entrada que não puderam ser lidos.
     """
     k_values = sorted(set(k_values))
@@ -152,15 +154,19 @@ def quantize_directory(
                 metrics_by_k[k].append((*metrics, elapsed))
             csv_file.flush()
 
+    mean_metrics = {k: np.mean(rows, axis=0) for k, rows in metrics_by_k.items() if rows}
     print(f"\nMétricas por imagem em {report}")
     print(
         f"{'K':>5} {'Imagens':>8} {'MSE médio':>12} {'SSIM médio':>12} "
         f"{'CIEDE2000 médio':>16} {'Tempo médio (s)':>16}"
     )
-    for k, rows in metrics_by_k.items():
-        if rows:
-            mse, ssim, delta_e, elapsed = np.mean(rows, axis=0)
-            print(f"{k:5d} {len(rows):8d} {mse:12.4f} {ssim:12.4f} {delta_e:16.4f} {elapsed:16.6f}")
+    for k, (mse, ssim, delta_e, elapsed) in mean_metrics.items():
+        print(f"{k:5d} {len(metrics_by_k[k]):8d} {mse:12.4f} {ssim:12.4f} {delta_e:16.4f} {elapsed:16.6f}")
+    if mean_metrics:
+        plot_dir = output_dir / "plots" / algorithm
+        standard_deviations = {k: np.std(metrics_by_k[k], axis=0, ddof=0) for k in mean_metrics}
+        write_metric_plots(plot_dir, algorithm, mean_metrics, standard_deviations)
+        print(f"Gráficos em {plot_dir}")
     return failures
 
 
