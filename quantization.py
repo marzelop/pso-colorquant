@@ -208,12 +208,13 @@ def main():
     from algorithms._common import DEFAULT_SEED
     from algorithms.hybrid import quantize_pso_gbest_kmeans
     from algorithms.kmeans import quantize_kmeans
-    from algorithms.pso import quantize_pso_gbest, quantize_pso_lbest
+    from algorithms.pso import quantize_pso_gbest, quantize_pso_gbest_pp, quantize_pso_gbest_pp_aligned
 
     algorithms = {
         "kmeans": quantize_kmeans,
         "pso-gbest": quantize_pso_gbest,
-        # "pso-lbest": quantize_pso_lbest,
+        "pso-gbest-pp": quantize_pso_gbest_pp,
+        "pso-gbest-pp-aligned": quantize_pso_gbest_pp_aligned,
         "pso-gbest-kmeans": quantize_pso_gbest_kmeans,
     }
     parser = argparse.ArgumentParser(
@@ -222,7 +223,11 @@ def main():
     )
     parser.add_argument(
         "--algo", choices=(*algorithms, "all"), default="kmeans",
-        help="Algoritmo de quantização ou 'all' para comparar todos (padrão: %(default)s)",
+        help=(
+            "Algoritmo de quantização ou 'all' para comparar todos (padrão: %(default)s). "
+            "'pso-gbest-pp' usa k-means++ ponderado. "
+            "'pso-gbest-pp-aligned' também alinha os centroides iniciais"
+        ),
     )
     parser.add_argument(
         "--input-dir", type=Path, default=ROOT / "images", help="Pasta de entrada (images/)"

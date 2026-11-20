@@ -2,7 +2,10 @@
 
 import numpy as np
 import pygmo as pg
+from scipy.optimize import linear_sum_assignment
 from scipy.spatial import cKDTree
+from scipy.spatial.distance import cdist
+from sklearn.cluster import kmeans_plusplus
 
 from ._common import DEFAULT_SEED, prepare_quantization
 
@@ -28,8 +31,21 @@ class _PaletteProblem:
         return np.zeros(3 * self.k), np.full(3 * self.k, 255.0)
 
 
-def optimize_palette(colors, counts, k, seed, *, local, on_iteration=None):
+def _align_population(population, k):
+    # A ordem dos centros não muda o fitness, mas define as coordenadas que o PSO compara.
+    reference = population.champion_x.reshape(k, 3)
+    positions = population.get_x().reshape(-1, k, 3)
+    for index, (palette, fitness) in enumerate(zip(positions, population.get_f())):
+        _, order = linear_sum_assignment(cdist(reference, palette, metric="sqeuclidean"))
+        population.set_xf(index, palette[order].ravel(), fitness)
+
+
+def optimize_palette(
+    colors, counts, k, seed, *, local, initialization="frequency", on_iteration=None
+):
     """Retorna os centros do PSO; on_iteration recebe a geração e a melhor paleta."""
+    if initialization not in ("frequency", "kmeans++", "kmeans++-aligned"):
+        raise ValueError(f"Inicialização de paleta desconhecida: {initialization}")
     if len(colors) <= k:
         palette = colors.astype(np.float64)
         if on_iteration is not None:
@@ -40,10 +56,17 @@ def optimize_palette(colors, counts, k, seed, *, local, on_iteration=None):
     weights = counts / counts.sum()
     problem = _PaletteProblem(colors, weights, k)
     population = pg.population(problem, size=0, seed=seed)
-    # As cores da amostra estão ordenadas em RGB, o que alinha as paletas iniciais.
     for _ in range(PARTICLES):
-        indices = np.sort(rng.choice(len(colors), size=k, replace=False, p=weights))
-        population.push_back(colors[indices].ravel())
+        if initialization == "frequency":
+            indices = rng.choice(len(colors), size=k, replace=False, p=weights)
+        else:
+            _, indices = kmeans_plusplus(
+                problem.colors, k, sample_weight=counts, random_state=int(rng.integers(2**32))
+            )
+        # Usa a ordem RGB das cores da amostra como referência para as paletas iniciais.
+        population.push_back(colors[np.sort(indices)].ravel())
+    if initialization == "kmeans++-aligned":
+        _align_population(population, k)
 
     trace = on_iteration is not None
     optimizer = pg.algorithm(pg.pso_gen(
@@ -83,9 +106,11 @@ def quantize_rgb_with_palette(rgb, centers):
     return palette[labels].reshape(rgb.shape)
 
 
-def _quantize_pso(image, sample_size, k, seed, *, local):
+def _quantize_pso(image, sample_size, k, seed, *, local, initialization="frequency"):
     rgb, alpha, colors, counts = prepare_quantization(image, sample_size, k, seed)
-    palette = optimize_palette(colors, counts, k, seed, local=local)
+    palette = optimize_palette(
+        colors, counts, k, seed, local=local, initialization=initialization
+    )
     quantized = quantize_rgb_with_palette(rgb, palette)
     if alpha is not None:
         quantized = np.dstack((quantized, alpha))
@@ -97,6 +122,20 @@ def quantize_pso_gbest(
 ) -> np.ndarray:
     """Guia todas as partículas pela melhor paleta encontrada pelo enxame."""
     return _quantize_pso(image, sample_size, k, seed, local=False)
+
+
+def quantize_pso_gbest_pp(
+    image: np.ndarray, sample_size: int, k: int, *, seed: int = DEFAULT_SEED
+) -> np.ndarray:
+    """Aplica o PSO global com paletas iniciais escolhidas pelo k-means++ ponderado."""
+    return _quantize_pso(image, sample_size, k, seed, local=False, initialization="kmeans++")
+
+
+def quantize_pso_gbest_pp_aligned(
+    image: np.ndarray, sample_size: int, k: int, *, seed: int = DEFAULT_SEED
+) -> np.ndarray:
+    """Aplica o PSO global com k-means++ ponderado e alinhamento inicial de centroides."""
+    return _quantize_pso(image, sample_size, k, seed, local=False, initialization="kmeans++-aligned")
 
 
 def quantize_pso_lbest(

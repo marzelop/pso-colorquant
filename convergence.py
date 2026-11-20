@@ -15,7 +15,11 @@ from image_io import read_image
 from quantization import DEFAULT_SAMPLE_SIZE, ROOT, composite_on_white
 
 
-ALGORITHMS = ("kmeans", "pso-gbest", "pso-lbest", "pso-gbest-kmeans")
+PSO_INITIALIZATIONS = {
+    "pso-gbest-pp": "kmeans++",
+    "pso-gbest-pp-aligned": "kmeans++-aligned",
+}
+ALGORITHMS = ("kmeans", "pso-gbest", *PSO_INITIALIZATIONS, "pso-lbest", "pso-gbest-kmeans")
 
 
 def trace_mse(image, algorithm, k, sample_size, seed):
@@ -38,7 +42,10 @@ def trace_mse(image, algorithm, k, sample_size, seed):
     transition = None
     if algorithm != "kmeans":
         initial_palette = optimize_palette(
-            colors, counts, k, seed, local=algorithm == "pso-lbest", on_iteration=record_pso
+            colors, counts, k, seed,
+            local=algorithm == "pso-lbest",
+            initialization=PSO_INITIALIZATIONS.get(algorithm, "frequency"),
+            on_iteration=record_pso,
         )
     if algorithm in ("kmeans", "pso-gbest-kmeans"):
         offset = history[-1][0] if history else 0
