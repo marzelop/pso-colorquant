@@ -9,30 +9,29 @@ from pathlib import Path
 from time import perf_counter
 
 import numpy as np
-from PIL import Image, ImageOps
 from skimage.color import deltaE_ciede2000, rgb2lab
 from skimage.metrics import mean_squared_error, structural_similarity
+
+from image_io import read_image, write_png
 
 
 ROOT = Path(__file__).resolve().parent
 EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp"}
 DEFAULT_K = (8, 16, 32, 64)
 DEFAULT_SAMPLE_SIZE = 10_000
-Quantizer = Callable[[Image.Image, int, int], Image.Image]
-
-
-def read_image(path):
-    with Image.open(path) as source:
-        image = ImageOps.exif_transpose(source)
-        has_alpha = "A" in image.getbands() or "transparency" in image.info
-        return image.convert("RGBA" if has_alpha else "RGB")
+Quantizer = Callable[[np.ndarray, int, int], np.ndarray]
 
 
 def composite_on_white(rgb, alpha):
-    if alpha is not None:
-        white = Image.new("RGB", rgb.size, "white")
-        rgb = Image.composite(rgb, white, alpha)
-    return np.asarray(rgb)
+    if alpha is None:
+        return rgb
+    opacity = alpha[..., None].astype(np.uint16)
+    return ((rgb * opacity + 255 * (255 - opacity) + 127) // 255).astype(np.uint8)
+
+
+def count_colors(rgb):
+    red, green, blue = rgb.astype(np.uint32).transpose(2, 0, 1)
+    return np.unique((red << 16) | (green << 8) | blue).size
 
 
 def evaluate(original, original_lab, quantized):
@@ -63,8 +62,9 @@ def quantize_directory(
 ) -> int:
     """Chama quantizer(image, sample_size, k) para cada imagem e cada K.
 
-    A função recebe uma imagem Pillow RGB ou RGBA e devolve uma imagem Pillow
-    das mesmas dimensões com até K cores RGB. O lote preserva o alfa original.
+    A função recebe um array NumPy uint8 (altura, largura, 3 ou 4), na ordem
+    RGB ou RGBA, e devolve um array com o mesmo tipo e dimensões espaciais,
+    com até K cores RGB. O lote preserva o alfa original.
     A medição em segundos cobre apenas a chamada da função de quantização.
     Retorna o número de arquivos de entrada que não puderam ser lidos.
     """
@@ -107,9 +107,9 @@ def quantize_directory(
                 continue
 
             print(f"[{index}/{len(sources)}] {relative}", flush=True)
-            alpha = image.getchannel("A") if image.mode == "RGBA" else None
-            transparency = alpha if alpha is not None and alpha.getextrema()[0] < 255 else None
-            original = composite_on_white(image.convert("RGB"), transparency)
+            alpha = image[..., 3] if image.shape[2] == 4 else None
+            transparency = alpha if alpha is not None and alpha.min() < 255 else None
+            original = composite_on_white(image[..., :3], transparency)
             original_lab = rgb2lab(original.astype(np.float32) / 255)
 
             for k in k_values:
@@ -118,27 +118,29 @@ def quantize_directory(
                 result = quantizer(algorithm_input, sample_size, k)
                 elapsed = perf_counter() - start
 
-                if not isinstance(result, Image.Image) or result.size != image.size:
+                if (
+                    not isinstance(result, np.ndarray)
+                    or result.dtype != np.uint8
+                    or result.ndim != 3
+                    or result.shape[:2] != image.shape[:2]
+                    or result.shape[2] not in (3, 4)
+                ):
                     raise ValueError(
-                        f"{relative} (K={k}): a quantização deve retornar uma imagem Pillow "
-                        "do mesmo tamanho."
+                        f"{relative} (K={k}): a quantização deve retornar um array RGB ou RGBA "
+                        "uint8 com a mesma altura e largura da entrada."
                     )
-                rgb = result.convert("RGB")
-                # A conversão pode manter metadados de transparência de uma paleta.
-                rgb.info.clear()
-                colors = rgb.getcolors(maxcolors=min(k, rgb.width * rgb.height))
-                if colors is None:
+                rgb = result[..., :3]
+                colors = count_colors(rgb)
+                if colors > k:
                     raise ValueError(f"{relative} (K={k}): a imagem quantizada tem mais de {k} cores RGB.")
 
                 metrics = evaluate(original, original_lab, composite_on_white(rgb, transparency))
                 destination = Path(f"k_{k}") / relative.with_name(f"{path.stem}_{path.suffix[1:]}.png")
                 output = output_dir / destination
                 output.parent.mkdir(parents=True, exist_ok=True)
-                if alpha is not None:
-                    rgb.putalpha(alpha)
-                rgb.save(output, compress_level=3)
+                write_png(output, rgb, alpha)
                 writer.writerow(
-                    (relative.as_posix(), k, len(colors), *metrics, destination.as_posix(), elapsed)
+                    (relative.as_posix(), k, colors, *metrics, destination.as_posix(), elapsed)
                 )
                 metrics_by_k[k].append((*metrics, elapsed))
             csv_file.flush()

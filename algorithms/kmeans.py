@@ -1,7 +1,6 @@
 """Quantiza as cores RGB de uma imagem usando K-means."""
 
 import numpy as np
-from PIL import Image
 from sklearn.cluster import KMeans
 from threadpoolctl import threadpool_limits
 
@@ -25,17 +24,25 @@ def _training_colors(pixels, alpha, sample_size, k, seed):
 
 
 def quantize_kmeans(
-    image: Image.Image, sample_size: int, k: int, *, seed: int = DEFAULT_SEED
-) -> Image.Image:
-    """Quantiza uma imagem Pillow RGB ou RGBA em até K cores usando K-means."""
+    image: np.ndarray, sample_size: int, k: int, *, seed: int = DEFAULT_SEED
+) -> np.ndarray:
+    """Quantiza um array RGB ou RGBA uint8 em até K cores usando K-means."""
     if k < 1:
         raise ValueError("K deve ser maior ou igual a 1.")
     if sample_size < 0:
         raise ValueError("sample_size deve ser maior ou igual a 0.")
+    if (
+        not isinstance(image, np.ndarray)
+        or image.dtype != np.uint8
+        or image.ndim != 3
+        or image.shape[2] not in (3, 4)
+        or not image.size
+    ):
+        raise ValueError("A imagem deve ser um array RGB ou RGBA uint8 não vazio.")
 
-    alpha = image.getchannel("A") if image.mode == "RGBA" else None
-    transparency = np.asarray(alpha) if alpha is not None and alpha.getextrema()[0] < 255 else None
-    rgb = np.asarray(image.convert("RGB"))
+    alpha = image[..., 3] if image.shape[2] == 4 else None
+    transparency = alpha if alpha is not None and alpha.min() < 255 else None
+    rgb = image[..., :3]
     pixels = rgb.reshape(-1, 3)
     colors, counts = _training_colors(pixels, transparency, sample_size, k, seed)
 
@@ -45,7 +52,7 @@ def quantize_kmeans(
         model.fit(colors, sample_weight=counts)
         labels = model.predict(pixels.astype(np.float32))
     palette = np.rint(model.cluster_centers_).clip(0, 255).astype(np.uint8)
-    quantized = Image.fromarray(palette[labels].reshape(rgb.shape))
+    quantized = palette[labels].reshape(rgb.shape)
     if alpha is not None:
-        quantized.putalpha(alpha)
+        quantized = np.dstack((quantized, alpha))
     return quantized
