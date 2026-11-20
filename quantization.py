@@ -57,6 +57,7 @@ def quantize_directory(
     input_dir,
     output_dir,
     *,
+    algorithm: str,
     k_values: Iterable[int],
     sample_size: int,
 ) -> int:
@@ -65,6 +66,7 @@ def quantize_directory(
     A função recebe um array NumPy uint8 (altura, largura, 3 ou 4), na ordem
     RGB ou RGBA, e devolve um array com o mesmo tipo e dimensões espaciais,
     com até K cores RGB. O lote preserva o alfa original.
+    O nome do algoritmo identifica as linhas no CSV e as pastas dos PNGs.
     A medição em segundos cobre apenas a chamada da função de quantização.
     Retorna o número de arquivos de entrada que não puderam ser lidos.
     """
@@ -73,6 +75,8 @@ def quantize_directory(
         raise ValueError("Informe pelo menos um K maior ou igual a 1.")
     if sample_size < 0:
         raise ValueError("sample_size deve ser maior ou igual a 0.")
+    if not algorithm or algorithm in {".", ".."} or "/" in algorithm or "\\" in algorithm:
+        raise ValueError("O algoritmo deve ter um nome válido para uma única pasta.")
 
     input_dir = Path(input_dir).resolve()
     output_dir = Path(output_dir).resolve()
@@ -87,7 +91,7 @@ def quantize_directory(
     if not sources:
         raise ValueError(f"Nenhuma imagem encontrada em {input_dir}.")
 
-    output_dir.mkdir(parents=True, exist_ok=True)
+    (output_dir / "plots").mkdir(parents=True, exist_ok=True)
     report = output_dir / "metrics.csv"
     metrics_by_k = {k: [] for k in k_values}
     failures = 0
@@ -95,7 +99,8 @@ def quantize_directory(
     with report.open("w", newline="", encoding="utf-8") as csv_file:
         writer = csv.writer(csv_file)
         writer.writerow(
-            ("image", "k", "colors", "mse", "ssim", "ciede2000", "output", "quantization_seconds")
+            ("image", "k", "algorithm", "colors", "mse", "ssim", "ciede2000", "output",
+             "quantization_seconds")
         )
         for index, path in enumerate(sources, start=1):
             relative = path.relative_to(input_dir)
@@ -135,12 +140,14 @@ def quantize_directory(
                     raise ValueError(f"{relative} (K={k}): a imagem quantizada tem mais de {k} cores RGB.")
 
                 metrics = evaluate(original, original_lab, composite_on_white(rgb, transparency))
-                destination = Path(f"k_{k}") / relative.with_name(f"{path.stem}_{path.suffix[1:]}.png")
+                filename = relative.with_name(f"{path.stem}_{path.suffix[1:]}.png")
+                destination = Path(f"k{k}") / algorithm / filename
                 output = output_dir / destination
                 output.parent.mkdir(parents=True, exist_ok=True)
                 write_png(output, rgb, alpha)
                 writer.writerow(
-                    (relative.as_posix(), k, colors, *metrics, destination.as_posix(), elapsed)
+                    (relative.as_posix(), k, algorithm, colors, *metrics, destination.as_posix(),
+                     elapsed)
                 )
                 metrics_by_k[k].append((*metrics, elapsed))
             csv_file.flush()
@@ -193,6 +200,7 @@ def main():
             quantizer,
             args.input_dir,
             args.output_dir,
+            algorithm=args.algo,
             k_values=args.k,
             sample_size=args.sample_size,
         )
