@@ -13,7 +13,7 @@ from skimage.color import deltaE_ciede2000, rgb2lab
 from skimage.metrics import mean_squared_error, structural_similarity
 
 from image_io import read_image, write_png
-from plots import write_metric_plots
+from plots import summarize_metrics, write_metric_plots
 
 
 ROOT = Path(__file__).resolve().parent
@@ -191,8 +191,7 @@ def quantize_algorithms(
     for algorithm, metrics_by_k in metrics_by_algorithm.items():
         statistics[algorithm] = {}
         for k, rows in metrics_by_k.items():
-            means = np.mean(rows, axis=0)
-            deviations = np.std(rows, axis=0, ddof=0)
+            means, deviations = summarize_metrics(rows)
             statistics[algorithm][k] = (means, deviations)
             mse, ssim, delta_e, elapsed = means
             print(
