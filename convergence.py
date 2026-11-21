@@ -9,8 +9,10 @@ from matplotlib.ticker import MaxNLocator
 from skimage.metrics import mean_squared_error
 
 from algorithms._common import DEFAULT_SEED, prepare_quantization
+from algorithms._palette import quantize_rgb_with_palette
+from algorithms.evolutionary import evolve_palette
 from algorithms.kmeans import quantize_with_kmeans
-from algorithms.pso import optimize_palette, quantize_rgb_with_palette
+from algorithms.pso import optimize_palette
 from image_io import read_image
 from quantization import DEFAULT_SAMPLE_SIZE, ROOT, composite_on_white
 
@@ -19,7 +21,7 @@ PSO_INITIALIZATIONS = {
     "pso-gbest-pp": "kmeans++",
     "pso-gbest-pp-aligned": "kmeans++-aligned",
 }
-ALGORITHMS = ("kmeans", "pso-gbest", *PSO_INITIALIZATIONS, "pso-lbest", "pso-gbest-kmeans")
+ALGORITHMS = ("kmeans", "pso-gbest", *PSO_INITIALIZATIONS, "pso-lbest", "pso-gbest-kmeans", "evolutionary")
 
 
 def trace_mse(image, algorithm, k, sample_size, seed):
@@ -35,8 +37,12 @@ def trace_mse(image, algorithm, k, sample_size, seed):
         quantized = composite_on_white(quantized_rgb, transparency)
         history.append((iteration, float(mean_squared_error(original, quantized))))
 
-    def record_pso(iteration, palette):
+    def record_palette(iteration, palette):
         record_mse(iteration, quantize_rgb_with_palette(rgb, palette))
+
+    if algorithm == "evolutionary":
+        evolve_palette(colors, counts, k, seed, on_generation=record_palette)
+        return history, None
 
     initial_palette = None
     transition = None
@@ -45,7 +51,7 @@ def trace_mse(image, algorithm, k, sample_size, seed):
             colors, counts, k, seed,
             local=algorithm == "pso-lbest",
             initialization=PSO_INITIALIZATIONS.get(algorithm, "frequency"),
-            on_iteration=record_pso,
+            on_iteration=record_palette,
         )
     if algorithm in ("kmeans", "pso-gbest-kmeans"):
         offset = history[-1][0] if history else 0

@@ -2,12 +2,9 @@
 
 import numpy as np
 import pygmo as pg
-from scipy.optimize import linear_sum_assignment
-from scipy.spatial import cKDTree
-from scipy.spatial.distance import cdist
-from sklearn.cluster import kmeans_plusplus
 
 from ._common import DEFAULT_SEED, prepare_quantization
+from ._palette import align_palette, quantize_rgb_with_palette, seed_palette, weighted_palette_error
 
 
 PARTICLES = 8
@@ -24,8 +21,7 @@ class _PaletteProblem:
 
     def fitness(self, position):
         palette = position.reshape(self.k, 3)
-        distances, _ = cKDTree(palette).query(self.colors)
-        return [float(np.sum(self.weights * distances**2))]
+        return [weighted_palette_error(palette, self.colors, self.weights)]
 
     def get_bounds(self):
         return np.zeros(3 * self.k), np.full(3 * self.k, 255.0)
@@ -36,8 +32,7 @@ def _align_population(population, k):
     reference = population.champion_x.reshape(k, 3)
     positions = population.get_x().reshape(-1, k, 3)
     for index, (palette, fitness) in enumerate(zip(positions, population.get_f())):
-        _, order = linear_sum_assignment(cdist(reference, palette, metric="sqeuclidean"))
-        population.set_xf(index, palette[order].ravel(), fitness)
+        population.set_xf(index, align_palette(reference, palette).ravel(), fitness)
 
 
 def optimize_palette(
@@ -59,12 +54,11 @@ def optimize_palette(
     for _ in range(PARTICLES):
         if initialization == "frequency":
             indices = rng.choice(len(colors), size=k, replace=False, p=weights)
+            palette = colors[np.sort(indices)]
         else:
-            _, indices = kmeans_plusplus(
-                problem.colors, k, sample_weight=counts, random_state=int(rng.integers(2**32))
-            )
+            palette = seed_palette(problem.colors, counts, k, rng)
         # Usa a ordem RGB das cores da amostra como referência para as paletas iniciais.
-        population.push_back(colors[np.sort(indices)].ravel())
+        population.push_back(palette.ravel())
     if initialization == "kmeans++-aligned":
         _align_population(population, k)
 
@@ -98,12 +92,6 @@ def optimize_palette(
             best_palette = population.get_x()[best_index].reshape(k, 3)
         on_iteration(iteration, best_palette)
     return best_palette
-
-
-def quantize_rgb_with_palette(rgb, centers):
-    palette = np.rint(centers).astype(np.uint8)
-    _, labels = cKDTree(palette).query(rgb.reshape(-1, 3))
-    return palette[labels].reshape(rgb.shape)
 
 
 def _quantize_pso(image, sample_size, k, seed, *, local, initialization="frequency"):
