@@ -46,8 +46,9 @@ def quantize_with_kmeans(
 
 
 def quantize_kmeans(
-    image: np.ndarray, sample_size: int, k: int, *, seed: int = DEFAULT_SEED
+    image: np.ndarray, sample_size: int, k: int, *, seed: int = DEFAULT_SEED,
+    sp_ratio: int | None = None,
 ) -> np.ndarray:
-    """Quantiza um array RGB ou RGBA uint8 em até K cores usando K-means."""
-    rgb, alpha, colors, counts = prepare_quantization(image, sample_size, k, seed)
+    """Quantiza em até K cores com K-means sobre pixels ou regiões SLIC."""
+    rgb, alpha, colors, counts = prepare_quantization(image, sample_size, k, seed, sp_ratio=sp_ratio)
     return quantize_with_kmeans(rgb, alpha, colors, counts, k, seed)

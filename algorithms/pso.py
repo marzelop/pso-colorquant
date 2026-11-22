@@ -94,8 +94,8 @@ def optimize_palette(
     return best_palette
 
 
-def _quantize_pso(image, sample_size, k, seed, *, local, initialization="frequency"):
-    rgb, alpha, colors, counts = prepare_quantization(image, sample_size, k, seed)
+def _quantize_pso(image, sample_size, k, seed, *, local, initialization="frequency", sp_ratio=None):
+    rgb, alpha, colors, counts = prepare_quantization(image, sample_size, k, seed, sp_ratio=sp_ratio)
     palette = optimize_palette(
         colors, counts, k, seed, local=local, initialization=initialization
     )
@@ -106,10 +106,11 @@ def _quantize_pso(image, sample_size, k, seed, *, local, initialization="frequen
 
 
 def quantize_pso_gbest(
-    image: np.ndarray, sample_size: int, k: int, *, seed: int = DEFAULT_SEED
+    image: np.ndarray, sample_size: int, k: int, *, seed: int = DEFAULT_SEED,
+    sp_ratio: int | None = None,
 ) -> np.ndarray:
-    """Guia todas as partículas pela melhor paleta encontrada pelo enxame."""
-    return _quantize_pso(image, sample_size, k, seed, local=False)
+    """Usa a melhor paleta do enxame para otimizar sobre pixels ou regiões SLIC."""
+    return _quantize_pso(image, sample_size, k, seed, local=False, sp_ratio=sp_ratio)
 
 
 def quantize_pso_gbest_pp(

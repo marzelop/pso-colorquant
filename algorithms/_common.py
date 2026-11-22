@@ -2,11 +2,15 @@
 
 import numpy as np
 
+from ._superpixels import superpixel_colors
+
 
 DEFAULT_SEED = 42
 
 
-def prepare_quantization(image: np.ndarray, sample_size: int, k: int, seed: int):
+def prepare_quantization(
+    image: np.ndarray, sample_size: int, k: int, seed: int, *, sp_ratio: int | None = None
+):
     if k < 1:
         raise ValueError("K deve ser maior ou igual a 1.")
     if sample_size < 0:
@@ -22,6 +26,10 @@ def prepare_quantization(image: np.ndarray, sample_size: int, k: int, seed: int)
 
     rgb = image[..., :3]
     alpha = image[..., 3] if image.shape[2] == 4 else None
+    if sp_ratio is not None:
+        colors, counts = superpixel_colors(rgb, alpha, k, sp_ratio)
+        return rgb, alpha, colors, counts
+
     pixels = rgb.reshape(-1, 3)
     visible = pixels
     if alpha is not None and alpha.min() < 255:

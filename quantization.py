@@ -205,6 +205,7 @@ def quantize_algorithms(
 
 def main():
     from algorithms._common import DEFAULT_SEED
+    from algorithms._superpixels import DEFAULT_SUPERPIXEL_RATIO, SUPERPIXEL_RATIOS
     from algorithms.evolutionary import quantize_evolutionary
     from algorithms.hybrid import quantize_pso_gbest_kmeans
     from algorithms.kmeans import quantize_kmeans
@@ -220,18 +221,24 @@ def main():
         "pso-ciq": quantize_pso_ciq,
         "evolutionary": quantize_evolutionary,
     }
+    superpixel_algorithms = {
+        "sp-kmeans": quantize_kmeans,
+        "sp-pso-gbest": quantize_pso_gbest,
+        "sp-pso-ciq": quantize_pso_ciq,
+    }
     parser = argparse.ArgumentParser(
         description=__doc__,
         epilog="As métricas de imagens transparentes usam composição sobre branco.",
     )
     parser.add_argument(
-        "--algo", choices=(*algorithms, "all"), default="kmeans",
+        "--algo", choices=(*algorithms, *superpixel_algorithms, "all"), default="kmeans",
         help=(
             "Algoritmo de quantização ou 'all' para comparar todos (padrão: %(default)s). "
             "'pso-gbest-pp' usa k-means++ ponderado. "
             "'pso-gbest-pp-aligned' também alinha os centroides iniciais. "
             "'pso-ciq' aplica K-means durante a busca. "
-            "'evolutionary' evolui as paletas com um algoritmo genético"
+            "'evolutionary' evolui as paletas com um algoritmo genético. "
+            "As variantes 'sp-' ajustam a paleta sobre superpixels SLIC."
         ),
     )
     parser.add_argument(
@@ -246,13 +253,21 @@ def main():
     )
     parser.add_argument(
         "--sample-size", type=int, default=DEFAULT_SAMPLE_SIZE,
-        help="Tamanho da amostra de pixels para ajustar a paleta (10000, ou 0 para usar todos)",
+        help="Amostra para as variantes de pixels (10000, ou 0 para usar todos)",
+    )
+    parser.add_argument(
+        "--sp-ratio", type=int, choices=SUPERPIXEL_RATIOS, default=DEFAULT_SUPERPIXEL_RATIO,
+        help="Razão para as variantes SLIC, com K × (1 + razão) regiões desejadas (padrão: %(default)s)",
     )
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED, help="Semente aleatória (42)")
     args = parser.parse_args()
     if not 0 <= args.seed < 2**32:
         parser.error("--seed deve estar no intervalo de 0 a 2³² − 1.")
 
+    algorithms.update({
+        name: partial(quantizer, sp_ratio=args.sp_ratio)
+        for name, quantizer in superpixel_algorithms.items()
+    })
     selected = algorithms if args.algo == "all" else {args.algo: algorithms[args.algo]}
     quantizers = {name: partial(quantizer, seed=args.seed) for name, quantizer in selected.items()}
     try:

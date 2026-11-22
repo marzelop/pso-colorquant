@@ -69,10 +69,11 @@ def _optimize_palette(colors, counts, k, seed):
 
 
 def quantize_pso_ciq(
-    image: np.ndarray, sample_size: int, k: int, *, seed: int = DEFAULT_SEED
+    image: np.ndarray, sample_size: int, k: int, *, seed: int = DEFAULT_SEED,
+    sp_ratio: int | None = None,
 ) -> np.ndarray:
-    """Quantiza em RGB ou RGBA com K-means aplicado às partículas durante o PSO."""
-    rgb, alpha, colors, counts = prepare_quantization(image, sample_size, k, seed)
+    """Aplica PSO-CIQ a pixels ou regiões SLIC, com K-means durante a busca."""
+    rgb, alpha, colors, counts = prepare_quantization(image, sample_size, k, seed, sp_ratio=sp_ratio)
     palette = _optimize_palette(colors, counts, k, seed)
     quantized = quantize_rgb_with_palette(rgb, palette)
     if alpha is not None:
