@@ -231,9 +231,9 @@ def main():
         epilog="As métricas de imagens transparentes usam composição sobre branco.",
     )
     parser.add_argument(
-        "--algo", choices=(*algorithms, *superpixel_algorithms, "all"), default="kmeans",
+        "--algo", nargs="+", action="extend", choices=(*algorithms, *superpixel_algorithms, "all"),
         help=(
-            "Algoritmo de quantização ou 'all' para comparar todos (padrão: %(default)s). "
+            "Um ou mais algoritmos de quantização, ou 'all' para comparar todos (padrão: kmeans). "
             "'pso-gbest-pp' usa k-means++ ponderado. "
             "'pso-gbest-pp-aligned' também alinha os centroides iniciais. "
             "'pso-ciq' aplica K-means durante a busca. "
@@ -268,8 +268,10 @@ def main():
         name: partial(quantizer, sp_ratio=args.sp_ratio)
         for name, quantizer in superpixel_algorithms.items()
     })
-    selected = algorithms if args.algo == "all" else {args.algo: algorithms[args.algo]}
-    quantizers = {name: partial(quantizer, seed=args.seed) for name, quantizer in selected.items()}
+    names = args.algo or ["kmeans"]
+    if "all" in names:
+        names = list(algorithms)
+    quantizers = {name: partial(algorithms[name], seed=args.seed) for name in names}
     try:
         failures = quantize_algorithms(
             quantizers,
