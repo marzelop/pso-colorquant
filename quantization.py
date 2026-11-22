@@ -209,6 +209,7 @@ def main():
     from algorithms.hybrid import quantize_pso_gbest_kmeans
     from algorithms.kmeans import quantize_kmeans
     from algorithms.pso import quantize_pso_gbest, quantize_pso_gbest_pp, quantize_pso_gbest_pp_aligned
+    from algorithms.pso_ciq import quantize_pso_ciq
 
     algorithms = {
         "kmeans": quantize_kmeans,
@@ -216,6 +217,7 @@ def main():
         "pso-gbest-pp": quantize_pso_gbest_pp,
         "pso-gbest-pp-aligned": quantize_pso_gbest_pp_aligned,
         "pso-gbest-kmeans": quantize_pso_gbest_kmeans,
+        "pso-ciq": quantize_pso_ciq,
         "evolutionary": quantize_evolutionary,
     }
     parser = argparse.ArgumentParser(
@@ -228,6 +230,7 @@ def main():
             "Algoritmo de quantização ou 'all' para comparar todos (padrão: %(default)s). "
             "'pso-gbest-pp' usa k-means++ ponderado. "
             "'pso-gbest-pp-aligned' também alinha os centroides iniciais. "
+            "'pso-ciq' aplica K-means durante a busca. "
             "'evolutionary' evolui as paletas com um algoritmo genético"
         ),
     )
