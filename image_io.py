@@ -89,7 +89,10 @@ def read_image(path) -> np.ndarray:
 
     if image.ndim == 2:
         alpha = _gray_png_alpha(contents, image)
-        gray = image.clip(0, 255).astype(np.uint8) if image.dtype != np.uint8 else image
+        if image.dtype == np.uint16:
+            gray = (image >> 8).astype(np.uint8)
+        else:
+            gray = image.clip(0, 255).astype(np.uint8) if image.dtype != np.uint8 else image
         if alpha is None:
             return cv2.cvtColor(gray, cv2.COLOR_GRAY2RGB)
         rgba = cv2.cvtColor(gray, cv2.COLOR_GRAY2RGBA)

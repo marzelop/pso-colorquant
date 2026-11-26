@@ -209,12 +209,15 @@ def main():
     from algorithms.evolutionary import quantize_evolutionary
     from algorithms.hybrid import quantize_pso_gbest_kmeans
     from algorithms.kmeans import quantize_kmeans
-    from algorithms.pso import quantize_pso_gbest, quantize_pso_gbest_pp, quantize_pso_gbest_pp_aligned
+    from algorithms.pso import (
+        quantize_pso_gbest, quantize_pso_gbest_pp, quantize_pso_gbest_pp_aligned, quantize_pso_lbest,
+    )
     from algorithms.pso_ciq import quantize_pso_ciq
 
     algorithms = {
         "kmeans": quantize_kmeans,
         "pso-gbest": quantize_pso_gbest,
+        "pso-lbest": quantize_pso_lbest,
         "pso-gbest-pp": quantize_pso_gbest_pp,
         "pso-gbest-pp-aligned": quantize_pso_gbest_pp_aligned,
         "pso-gbest-kmeans": quantize_pso_gbest_kmeans,

@@ -1,7 +1,9 @@
 """Segmentação SLIC para quantização e visualização de contornos."""
 
 import numpy as np
+from skimage.color import rgb2lab
 from skimage.segmentation import find_boundaries, slic
+from sklearn.cluster import KMeans
 
 SUPERPIXEL_RATIOS = (2, 4, 8, 16)
 DEFAULT_SUPERPIXEL_RATIO = 8
@@ -58,3 +60,46 @@ def superpixel_colors(rgb, alpha, k, ratio):
     ])
     # Cada região contribui uma vez, mesmo quando várias regiões têm a mesma média.
     return np.unique(means, axis=0, return_counts=True)
+
+
+def superpixel_labels(rgb, alpha, n_segments):
+    """Rótulos SLIC por pixel (altura, largura); -1 marca os transparentes."""
+    if n_segments < 1:
+        raise ValueError("O número de regiões deve ser maior ou igual a 1.")
+
+    mask = _visible_mask(alpha)
+    visible_count = rgb.shape[0] * rgb.shape[1] if mask is None else np.count_nonzero(mask)
+    if not visible_count:
+        return np.full(rgb.shape[:2], -1, dtype=np.intp)
+    return _slic_labels(rgb, min(n_segments, visible_count), mask)
+
+
+def group_superpixels(rgb, alpha, n_segments, n_groups, seed, *, labels=None):
+    """Agrupa os superpixels SLIC pela cor média em CIELAB.
+
+    Com `labels`, usa esses superpixels em vez de rodar o SLIC sobre `rgb`.
+    Devolve um array (altura, largura) com o grupo de cada pixel; -1 marca os transparentes.
+    """
+    if n_groups < 1:
+        raise ValueError("O número de grupos deve ser maior ou igual a 1.")
+
+    if labels is None:
+        labels = superpixel_labels(rgb, alpha, n_segments)
+    groups = np.full(rgb.shape[:2], -1, dtype=np.intp)
+    if labels.max() < 0:
+        return groups
+    lab = rgb2lab(rgb.astype(np.float32) / 255)
+    visible = labels >= 0
+    areas = np.bincount(labels[visible])
+    present = areas > 0
+    means = np.column_stack([
+        np.bincount(labels[visible], weights=channel[visible])[present] / areas[present]
+        for channel in np.moveaxis(lab, -1, 0)
+    ])
+    # Cada superpixel entra no K-means com peso proporcional à sua área.
+    clusters = min(n_groups, len(np.unique(means, axis=0)))
+    model = KMeans(n_clusters=clusters, n_init=3, random_state=seed)
+    region_groups = np.full(len(areas), -1, dtype=np.intp)
+    region_groups[present] = model.fit_predict(means, sample_weight=areas[present])
+    groups[visible] = region_groups[labels[visible]]
+    return groups
